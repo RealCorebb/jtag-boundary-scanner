@@ -41,6 +41,7 @@ typedef struct _jtag_device
 	unsigned char * in_boundary_scan;
 	int boundary_scan_size;
 	int scan_mode;
+	int io_path_initialized;
 }jtag_device;
 
 #define MAX_BUS_WIDTH 32

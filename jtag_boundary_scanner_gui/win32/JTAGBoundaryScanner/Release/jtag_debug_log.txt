@@ -21,3 +21,30 @@ Info : Total IR length: 0
 Info : Total IR length: 0
 Info : Total IR length: 8
 Info : Total IR length: 8
+Error : pFT_ListDevices : Error 3 at index 0 !
+Error : pFT_ListDevices : Error 3 at index 1 !
+Info : drv_FTDI_Detect : 0 valid interface(s) found !
+Error : drv_LPT_Init : Can't load giveio !
+Error : drv_LPT_Init : Can't load giveio !
+Error : drv_LPT_Init : Can't load giveio !
+Info : drv_JLINK_Detect : JLinkARM.dll JLink library not found !
+Info : drv_FTDI_Detect : 2 valid interface(s) found !
+Error : drv_LPT_Init : Can't load giveio !
+Error : drv_LPT_Init : Can't load giveio !
+Error : drv_LPT_Init : Can't load giveio !
+Info : drv_JLINK_Detect : JLinkARM.dll JLink library not found !
+Info : drv_FTDI_Init : Probe Driver loaded successfully...
+Info : jtagcore_loaddriver : Probe Driver 0x00000000 loaded...
+Info : Total IR length: 8
+Info : Total IR length: 8
+Info : Total IR length: 8
+Info : drv_FTDI_Detect : 2 valid interface(s) found !
+Error : drv_LPT_Init : Can't load giveio !
+Error : drv_LPT_Init : Can't load giveio !
+Error : drv_LPT_Init : Can't load giveio !
+Info : drv_JLINK_Detect : JLinkARM.dll JLink library not found !
+Info : drv_FTDI_Init : Probe Driver loaded successfully...
+Info : jtagcore_loaddriver : Probe Driver 0x00000000 loaded...
+Info : Total IR length: 8
+Info : Total IR length: 8
+Info : Total IR length: 8

@@ -356,6 +356,8 @@ int jtagcore_loadbsdlfile(jtag_core *jc, char *path, int device)
 						jc->devices_list[device].out_boundary_scan[i] = 0x00;
 				}
 
+				jc->IR_filled = 0;
+
 				return JTAG_CORE_NO_ERROR;
 			}
 
@@ -710,11 +712,179 @@ int jtagcore_set_scan_mode(jtag_core *jc, int device, int scan_mode)
 	return ret;
 }
 
+static int get_device_bypass_ir_len(jtag_core *jc, int device)
+{
+	jtag_bsdl *bsdl;
+
+	switch (jc->nb_of_devices_in_chain)
+	{
+	case 1:
+		return jc->total_IR_lenght;
+	case 2:
+		if (device)
+		{
+			if (jc->devices_list[0].bsdl)
+			{
+				bsdl = jc->devices_list[0].bsdl;
+				return jc->total_IR_lenght - bsdl->number_of_bits_per_instruction;
+			}
+		}
+		else
+		{
+			if (jc->devices_list[1].bsdl)
+			{
+				bsdl = jc->devices_list[1].bsdl;
+				return jc->total_IR_lenght - bsdl->number_of_bits_per_instruction;
+			}
+		}
+		break;
+	default:
+		break;
+	}
+
+	return 3;
+}
+
+static void shift_device_ir_bits(jtag_core *jc, int device, const char *inst_str, int is_last)
+{
+	unsigned char buf_out[128];
+	jtag_bsdl *bsdl;
+	int irlen, i;
+
+	bsdl = jc->devices_list[device].bsdl;
+	if (bsdl && bsdl->number_of_bits_per_instruction > 0 && bsdl->number_of_bits_per_instruction <= (int)sizeof(buf_out))
+	{
+		irlen = bsdl->number_of_bits_per_instruction;
+		if (inst_str && inst_str[0])
+		{
+			for (i = 0; i < irlen; i++)
+			{
+				buf_out[(irlen - 1) - i] = (unsigned char)(inst_str[i] - '0');
+			}
+		}
+		else if (bsdl->BYPASS_Instruction[0])
+		{
+			for (i = 0; i < irlen; i++)
+			{
+				buf_out[(irlen - 1) - i] = (unsigned char)(bsdl->BYPASS_Instruction[i] - '0');
+			}
+		}
+		else
+		{
+			memset(buf_out, JTAG_STR_DOUT, irlen);
+		}
+	}
+	else
+	{
+		irlen = get_device_bypass_ir_len(jc, device);
+		if (irlen <= 0)
+			irlen = 3;
+		if (irlen > (int)sizeof(buf_out))
+			irlen = (int)sizeof(buf_out);
+		memset(buf_out, JTAG_STR_DOUT, irlen);
+	}
+
+	if (is_last)
+	{
+		if (irlen > 1)
+			jc->io_functions.drv_TXRX_DATA(jc, buf_out, 0, irlen - 1);
+		buf_out[0] = buf_out[irlen - 1] | JTAG_STR_TMS;
+		jc->io_functions.drv_TXRX_DATA(jc, buf_out, 0, 1);
+	}
+	else
+	{
+		jc->io_functions.drv_TXRX_DATA(jc, buf_out, 0, irlen);
+	}
+}
+
+static int chain_needs_iopath(jtag_core *jc)
+{
+	int d;
+	jtag_bsdl *bsdl;
+
+	for (d = 0; d < jc->nb_of_devices_in_chain; d++)
+	{
+		bsdl = jc->devices_list[d].bsdl;
+		if (bsdl && bsdl->IOPATH_Instruction[0] && bsdl->iopath_reg_length > 0)
+			return 1;
+	}
+
+	return 0;
+}
+
+/* AURIX TC3xx devices isolate the BSR until io_path is loaded and iopath[N] is cleared to 0. */
+static void jtagcore_init_iopath(jtag_core *jc)
+{
+	unsigned char buf_out[128];
+	int d, drlen;
+	jtag_bsdl *bsdl;
+
+	// Reset TAP to Test-Logic-Reset, then move Idle -> Select-DR -> Select-IR -> Capture-IR -> Shift-IR
+	jtagcore_resetchain(jc);
+	buf_out[0] = 0x00;
+	buf_out[1] = JTAG_STR_TMS;
+	buf_out[2] = JTAG_STR_TMS;
+	buf_out[3] = 0x00;
+	buf_out[4] = 0x00;
+	jc->io_functions.drv_TX_TMS(jc, buf_out, 5);
+
+	for (d = 0; d < jc->nb_of_devices_in_chain; d++)
+	{
+		bsdl = jc->devices_list[d].bsdl;
+		if (bsdl && bsdl->IOPATH_Instruction[0] && bsdl->iopath_reg_length > 0)
+			shift_device_ir_bits(jc, d, bsdl->IOPATH_Instruction, d == (jc->nb_of_devices_in_chain - 1));
+		else
+			shift_device_ir_bits(jc, d, NULL, d == (jc->nb_of_devices_in_chain - 1));
+	}
+
+	// Exit1-IR -> Update-IR -> Run-Test/Idle -> Select-DR -> Capture-DR -> Shift-DR
+	buf_out[0] = JTAG_STR_TMS;
+	buf_out[1] = 0x00;
+	buf_out[2] = JTAG_STR_TMS;
+	buf_out[3] = 0x00;
+	buf_out[4] = 0x00;
+	jc->io_functions.drv_TX_TMS(jc, buf_out, 5);
+
+	for (d = 0; d < jc->nb_of_devices_in_chain; d++)
+	{
+		bsdl = jc->devices_list[d].bsdl;
+		if (bsdl && bsdl->IOPATH_Instruction[0] && bsdl->iopath_reg_length > 0)
+			drlen = bsdl->iopath_reg_length;
+		else
+			drlen = 1;
+
+		if (drlen > (int)sizeof(buf_out))
+			drlen = (int)sizeof(buf_out);
+
+		memset(buf_out, 0x00, drlen);
+		if (d == (jc->nb_of_devices_in_chain - 1))
+		{
+			if (drlen > 1)
+				jc->io_functions.drv_TXRX_DATA(jc, buf_out, 0, drlen - 1);
+			buf_out[0] = JTAG_STR_TMS;
+			jc->io_functions.drv_TXRX_DATA(jc, buf_out, 0, 1);
+		}
+		else
+		{
+			jc->io_functions.drv_TXRX_DATA(jc, buf_out, 0, drlen);
+		}
+	}
+
+	// Exit1-DR -> Update-DR -> Run-Test/Idle -> Select-DR -> Select-IR -> Capture-IR -> Shift-IR
+	buf_out[0] = JTAG_STR_TMS;
+	buf_out[1] = 0x00;
+	buf_out[2] = JTAG_STR_TMS;
+	buf_out[3] = JTAG_STR_TMS;
+	buf_out[4] = 0x00;
+	buf_out[5] = 0x00;
+	jc->io_functions.drv_TX_TMS(jc, buf_out, 6);
+}
+
 int jtagcore_push_and_pop_chain(jtag_core *jc, int mode)
 {
 	unsigned char buf_out[128];
 	unsigned char buf_in[128];
-	int d, i, irlen;
+	int d, i;
 	int bit, first_bit, jtag_chain_check_needed;
 	jtag_bsdl *bsdl;
 
@@ -885,82 +1055,31 @@ int jtagcore_push_and_pop_chain(jtag_core *jc, int mode)
 					// All tests passed - reprogram the IR register.
 				}
 
+				if (chain_needs_iopath(jc))
+				{
+					jtagcore_init_iopath(jc);
+				}
+
 				for (d = 0; d < jc->nb_of_devices_in_chain; d++)
 				{
 					bsdl = jc->devices_list[d].bsdl;
 					if (bsdl)
 					{
+						const char *inst = NULL;
 						switch (jc->devices_list[d].scan_mode)
 						{
 						case JTAG_CORE_SAMPLE_SCANMODE:
-							for (i = 0; i < bsdl->number_of_bits_per_instruction; i++)
-							{
-								buf_out[(bsdl->number_of_bits_per_instruction - 1) - i] = bsdl->SAMPLE_Instruction[i] - '0';
-							}
+							inst = bsdl->SAMPLE_Instruction;
 							break;
 						case JTAG_CORE_EXTEST_SCANMODE:
-							for (i = 0; i < bsdl->number_of_bits_per_instruction; i++)
-							{
-								buf_out[(bsdl->number_of_bits_per_instruction - 1) - i] = bsdl->EXTEST_Instruction[i] - '0';
-							}
+							inst = bsdl->EXTEST_Instruction;
 							break;
 						}
-
-						if (d == (jc->nb_of_devices_in_chain - 1)) // Last device in chain ?
-						{
-							jc->io_functions.drv_TXRX_DATA(jc, (unsigned char *)&buf_out, 0, bsdl->number_of_bits_per_instruction - 1);
-							buf_out[0] = buf_out[bsdl->number_of_bits_per_instruction - 1] | JTAG_STR_TMS;
-							jc->io_functions.drv_TXRX_DATA(jc, (unsigned char *)&buf_out, 0, 1);
-						}
-						else
-						{
-							jc->io_functions.drv_TXRX_DATA(jc, (unsigned char *)&buf_out, 0, bsdl->number_of_bits_per_instruction);
-						}
+						shift_device_ir_bits(jc, d, inst, d == (jc->nb_of_devices_in_chain - 1));
 					}
 					else
 					{
-						// Bypass
-						irlen = 3;
-						switch (jc->nb_of_devices_in_chain)
-						{
-						case 1:
-							irlen = jc->total_IR_lenght;
-							break;
-						case 2:
-							if (d)
-							{
-								if (jc->devices_list[0].bsdl)
-								{
-									bsdl = jc->devices_list[0].bsdl;
-									irlen = jc->total_IR_lenght - bsdl->number_of_bits_per_instruction;
-								}
-							}
-							else
-							{
-								if (jc->devices_list[1].bsdl)
-								{
-									bsdl = jc->devices_list[1].bsdl;
-									irlen = jc->total_IR_lenght - bsdl->number_of_bits_per_instruction;
-								}
-							}
-							break;
-						default:
-							irlen = 3;
-							break;
-						}
-
-						memset(buf_out, JTAG_STR_DOUT, sizeof(buf_out));
-
-						if (d == (jc->nb_of_devices_in_chain - 1)) // Last device in chain ?
-						{
-							jc->io_functions.drv_TXRX_DATA(jc, (unsigned char *)&buf_out, 0, irlen - 1);
-							buf_out[0] = JTAG_STR_DOUT | JTAG_STR_TMS;
-							jc->io_functions.drv_TXRX_DATA(jc, (unsigned char *)&buf_out, 0, 1);
-						}
-						else
-						{
-							jc->io_functions.drv_TXRX_DATA(jc, (unsigned char *)&buf_out, 0, irlen);
-						}
+						shift_device_ir_bits(jc, d, NULL, d == (jc->nb_of_devices_in_chain - 1));
 					}
 				}
 			}

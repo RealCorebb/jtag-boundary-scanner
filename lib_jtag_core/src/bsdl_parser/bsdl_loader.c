@@ -530,6 +530,60 @@ int get_next_keyword(jtag_core * jc,char * buffer, char * keyword)
 	return i;
 }
 
+static char *find_instruction_token(char *str, const char *token)
+{
+	size_t tok_len;
+	char *p;
+
+	if (!str || !token)
+		return NULL;
+
+	tok_len = strlen(token);
+	if (!tok_len)
+		return NULL;
+
+	p = str;
+	while (*p)
+	{
+		size_t i = 0;
+		while (i < tok_len && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)token[i]))
+		{
+			i++;
+		}
+
+		if (i == tok_len)
+		{
+			int left_ok = (p == str) || (!isalnum((unsigned char)p[-1]) && p[-1] != '_');
+			char after = p[tok_len];
+			int right_ok = (after == '\0' || after == ' ' || after == '\t' || after == '(' || after == ')');
+			if (left_ok && right_ok)
+				return p;
+		}
+		p++;
+	}
+
+	return NULL;
+}
+
+static int is_valid_binary_instruction(const char *instr, int expected_len)
+{
+	int i;
+
+	if (!instr || expected_len <= 0)
+		return 0;
+
+	if ((int)strlen(instr) != expected_len)
+		return 0;
+
+	for (i = 0; i < expected_len; i++)
+	{
+		if (instr[i] != '0' && instr[i] != '1')
+			return 0;
+	}
+
+	return 1;
+}
+
 int get_next_parameter(jtag_core * jc,char * buffer, char * parameter)
 {
 	int i,j;
@@ -667,6 +721,51 @@ char * get_attribut_txt(char ** lines,char * name, char * entity)
 	}
 
 	return 0;
+}
+
+static int parse_iopath_reg_length(char **lines, char *entityname)
+{
+	char *reg_str;
+	char *p;
+
+	reg_str = get_attribut_txt(lines, "REGISTER_ACCESS", entityname);
+	if (!reg_str)
+		return 3;
+
+	p = reg_str;
+	while ((p = find_instruction_token(p, "io_path")) != NULL)
+	{
+		char *q = p;
+
+		while (q > reg_str && (q[-1] == ' ' || q[-1] == '\t'))
+			q--;
+
+		if (q > reg_str && q[-1] == '(')
+		{
+			q--;
+			while (q > reg_str && (q[-1] == ' ' || q[-1] == '\t'))
+				q--;
+
+			if (q > reg_str && q[-1] == ']')
+			{
+				char *end_digits = q - 1;
+				char *start_digits = end_digits;
+				while (start_digits > reg_str && isdigit((unsigned char)start_digits[-1]))
+					start_digits--;
+
+				if (start_digits > reg_str && start_digits[-1] == '[' && start_digits < end_digits)
+				{
+					int len = atoi(start_digits);
+					if (len > 0)
+						return len;
+				}
+			}
+		}
+
+		p++;
+	}
+
+	return 3;
 }
 
 int get_attribut_int(char ** lines,char * name, char * entity)
@@ -1471,6 +1570,22 @@ jtag_bsdl * load_bsdlfile(jtag_core * jc,char *filename)
 		{
 			get_next_keyword(jc,instruct_strchr, bsdl->SAMPLE_Instruction);
 			jtagcore_logs_printf(jc,MSG_DEBUG,"SAMPLE : %s\r\n",bsdl->SAMPLE_Instruction);
+		}
+
+		instruct_strchr = find_instruction_token(instruct_str, "io_path");
+		if(instruct_strchr)
+		{
+			get_next_keyword(jc, instruct_strchr, bsdl->IOPATH_Instruction);
+			if(is_valid_binary_instruction(bsdl->IOPATH_Instruction, bsdl->number_of_bits_per_instruction))
+			{
+				bsdl->iopath_reg_length = parse_iopath_reg_length(lines, entityname);
+				jtagcore_logs_printf(jc,MSG_DEBUG,"IO_PATH : %s (reg len %d)\r\n",bsdl->IOPATH_Instruction, bsdl->iopath_reg_length);
+			}
+			else
+			{
+				bsdl->IOPATH_Instruction[0] = '\0';
+				bsdl->iopath_reg_length = 0;
+			}
 		}
 	}
 

@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <ProjectOutputs>
+    <ProjectOutput>
+      <FullPath>F:\Code\jtag_boundary_scanner_fork\jtag-boundary-scanner\jtag_boundary_scanner_gui\win32\JTAGBoundaryScanner\Release\libjtagcore.dll</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>F:\Code\jtag_boundary_scanner_fork\jtag-boundary-scanner\jtag_boundary_scanner_gui\win32\JTAGBoundaryScanner\Release\JTAGBoundaryScanner.exe</FullPath>
+    </ProjectOutput>
+  </ProjectOutputs>
+  <ContentFiles />
+  <SatelliteDlls />
+  <NonRecipeFileRefs />
+</Project>

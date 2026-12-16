@@ -73,6 +73,8 @@ typedef struct _jtag_bsdl
 	char EXTEST_Instruction[MAX_ELEMENT_SIZE];
 	char BYPASS_Instruction[MAX_ELEMENT_SIZE];
 	char SAMPLE_Instruction[MAX_ELEMENT_SIZE];
+	char IOPATH_Instruction[MAX_ELEMENT_SIZE];
+	int iopath_reg_length;
 
 }jtag_bsdl;
 
